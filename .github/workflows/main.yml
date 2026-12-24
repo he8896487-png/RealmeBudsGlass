@@ -1,27 +1,31 @@
 name: Build V5 APK From Zip
-
 on:
   workflow_dispatch:
-
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Unzip V5 Source
-        run: unzip -o RealmeBudsGlass_V5.0_UI_Source.zip -d work
       - uses: actions/setup-java@v4
         with:
-          distribution: 'temurin'
+          distribution: temurin
           java-version: '17'
+      - uses: android-actions/setup-android@v3
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Build Debug APK
+      - name: Unzip and check project
+        run: |
+          unzip -o RealmeBudsGlass_V5.0_UI_Source.zip -d work
+          test -f work/settings.gradle.kts
+          test -d work/app
+      - name: Install SDK
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Build APK
         working-directory: work
         run: gradle assembleDebug --stacktrace
       - uses: actions/upload-artifact@v4
         with:
-          name: RealmeBudsGlass-V5-UI-APK
-          path: work/app/build/outputs/apk/debug/app-debug.apk
-          retention-days: 30
+          name: RealmeBudsGlass-V5-APK
+          path: work/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
