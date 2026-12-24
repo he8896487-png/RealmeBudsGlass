@@ -1,6 +1,12 @@
 name: Build V5 APK From Zip
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/main.yml'
+      - 'RealmeBudsGlass_V5.0_UI_Source.zip'
 jobs:
   build:
     runs-on: ubuntu-latest
