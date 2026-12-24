@@ -164,39 +164,89 @@ fp_attempt = """                    }
                             sb.appendLine("    ✗ Fast Pair Message Stream 连接失败或超时")
                             runCatching { fpSocket.close() }
                         } else {
-                            try {
-                                sb.appendLine("    ✓ Fast Pair Message Stream 已连接，等待电量主动上报...")
-                                val input = fpSocket.inputStream
-                                val deadline = System.currentTimeMillis() + 3500L
-                                val buf = ByteArray(256)
-                                val allBytes = ArrayList<Byte>()
-                                while (System.currentTimeMillis() < deadline) {
-                                    val available = runCatching { input.available() }.getOrDefault(0)
-                                    if (available > 0) {
-                                        val n = input.read(buf, 0, minOf(available, buf.size))
-                                        if (n > 0) {
-                                            val chunk = buf.copyOf(n)
-                                            sb.appendLine("    ← Fast Pair 收到 ${n} 字节: ${chunk.toHexString()}")
-                                            chunk.forEach { allBytes.add(it) }
-                                            val parsed = parseFastPairBatteryUpdates(allBytes.toByteArray())
-                                            if (parsed != null) {
-                                                if (parsed.left in 0..100) { foundLeft = parsed.left; leftCharging = parsed.leftCharging }
-                                                if (parsed.right in 0..100) { foundRight = parsed.right; rightCharging = parsed.rightCharging }
-                                                if (parsed.caseBat in 0..100) { foundCase = parsed.caseBat; caseCharging = parsed.caseCharging }
-                                                if (!sources.contains("Fast Pair Message Stream")) sources += "Fast Pair Message Stream"
-                                            }
-                                        }
-                                    } else {
-                                        Thread.sleep(100)
+                            val received = java.io.ByteArrayOutputStream()
+                            val readFailure = java.util.concurrent.atomic.AtomicReference<String?>(null)
+                            val readDone = CountDownLatch(1)
+                            val input = fpSocket.inputStream
+                            val reader = thread(name = "fast-pair-stream-reader", isDaemon = true) {
+                                try {
+                                    val buffer = ByteArray(512)
+                                    while (true) {
+                                        val count = input.read(buffer)
+                                        if (count < 0) break
+                                        if (count > 0) received.write(buffer, 0, count)
                                     }
+                                } catch (e: Exception) {
+                                    readFailure.set(e.message ?: e.javaClass.simpleName)
+                                } finally {
+                                    readDone.countDown()
                                 }
-                                if (!sources.contains("Fast Pair Message Stream")) {
-                                    sb.appendLine("    (连接成功，但等待窗口内未收到 03 03 三路电量帧)")
+                            }
+
+                            try {
+                                sb.appendLine("    ✓ Fast Pair Message Stream 已连接")
+                                // Spec-defined request: Device Information / Active Components Request.
+                                val activeRequest = byteArrayOf(0x03, 0x05, 0x00, 0x00)
+                                runCatching {
+                                    fpSocket.outputStream.write(activeRequest)
+                                    fpSocket.outputStream.flush()
+                                }.onSuccess {
+                                    sb.appendLine("    → 已发送规范请求 03 05 00 00（活动组件状态）")
+                                }.onFailure {
+                                    sb.appendLine("    ✗ 活动组件请求发送失败: " + (it.message ?: it.javaClass.simpleName))
                                 }
+
+                                val finished = readDone.await(8, TimeUnit.SECONDS)
+                                if (!finished) sb.appendLine("    (读取窗口结束，主动关闭 Socket 以解除阻塞读取)")
                             } catch (e: Exception) {
-                                sb.appendLine("    ✗ Fast Pair 读取异常: ${e.message ?: e.javaClass.simpleName}")
+                                sb.appendLine("    ✗ Fast Pair 读取过程异常: " + (e.message ?: e.javaClass.simpleName))
                             } finally {
                                 runCatching { fpSocket.close() }
+                                readDone.await(1, TimeUnit.SECONDS)
+                                runCatching { reader.join(1000L) }
+                            }
+
+                            val streamBytes = received.toByteArray()
+                            sb.appendLine("    Fast Pair 原始接收字节数: " + streamBytes.size)
+                            if (streamBytes.isNotEmpty()) {
+                                sb.appendLine("    ← 原始数据: " + streamBytes.toHexString())
+                                var frameOffset = 0
+                                var frameCount = 0
+                                while (frameOffset + 4 <= streamBytes.size) {
+                                    val group = streamBytes[frameOffset].toInt() and 0xFF
+                                    val code = streamBytes[frameOffset + 1].toInt() and 0xFF
+                                    val length = ((streamBytes[frameOffset + 2].toInt() and 0xFF) shl 8) or
+                                        (streamBytes[frameOffset + 3].toInt() and 0xFF)
+                                    if (frameOffset + 4 + length > streamBytes.size) {
+                                        sb.appendLine("    未完整帧: group=0x%02X code=0x%02X 声明长度=%d 剩余=%d".format(
+                                            group, code, length, streamBytes.size - frameOffset - 4
+                                        ))
+                                        break
+                                    }
+                                    val payload = streamBytes.copyOfRange(frameOffset + 4, frameOffset + 4 + length)
+                                    sb.appendLine("    Fast Pair 帧 #%d: group=0x%02X code=0x%02X len=%d payload=%s".format(
+                                        frameCount + 1, group, code, length, payload.toHexString()
+                                    ))
+                                    frameCount++
+                                    frameOffset += 4 + length
+                                }
+                                if (frameOffset < streamBytes.size && frameOffset + 4 > streamBytes.size) {
+                                    sb.appendLine("    帧尾残留字节: " + streamBytes.copyOfRange(frameOffset, streamBytes.size).toHexString())
+                                }
+
+                                val parsed = parseFastPairBatteryUpdates(streamBytes)
+                                if (parsed != null) {
+                                    if (parsed.left in 0..100) { foundLeft = parsed.left; leftCharging = parsed.leftCharging }
+                                    if (parsed.right in 0..100) { foundRight = parsed.right; rightCharging = parsed.rightCharging }
+                                    if (parsed.caseBat in 0..100) { foundCase = parsed.caseBat; caseCharging = parsed.caseCharging }
+                                    if (!sources.contains("Fast Pair Message Stream")) sources += "Fast Pair Message Stream"
+                                    sb.appendLine("    ✓ 已解析三路电量：L=" + parsed.left + " R=" + parsed.right + " 盒=" + parsed.caseBat)
+                                } else {
+                                    sb.appendLine("    (收到数据，但没有匹配 03 03 00 03 电量通知帧)")
+                                }
+                            } else {
+                                sb.appendLine("    (连接成功但没有收到任何应用层字节；这与“收到但解析失败”不同)")
+                                readFailure.get()?.let { sb.appendLine("    读取结束原因: " + it) }
                             }
                         }
                     }
@@ -208,6 +258,50 @@ text = replace_once(text, rfcomm_end, fp_attempt, "Fast Pair RFCOMM attempt inse
 text = text.replace("[5] BLE 广播快扫 (4.0s · 含 0xA408 厂商数据识别)", "[5] BLE 广播扫描 (10.0s · 含 0xA408 厂商数据识别)")
 text = text.replace("latch.await(4, TimeUnit.SECONDS)", "latch.await(10, TimeUnit.SECONDS)")
 text = text.replace("latch.await(4000L, TimeUnit.MILLISECONDS)", "latch.await(10000L, TimeUnit.MILLISECONDS)")
+# Capture raw BLE advertisements too: Fast Pair devices may rotate their BLE address.
+ble_declare = """                        val bleHits = CopyOnWriteArrayList<String>()
+                        val seenKeys = mutableSetOf<String>()"""
+ble_declare_new = """                        val bleHits = CopyOnWriteArrayList<String>()
+                        val rawBlePackets = CopyOnWriteArrayList<String>()
+                        val seenKeys = mutableSetOf<String>()"""
+if "val rawBlePackets" not in text:
+    text = replace_once(text, ble_declare, ble_declare_new, "BLE raw packet list")
+
+ble_address = """                                val addr = rDev.address ?: ""
+                                val mfg = record?.manufacturerSpecificData"""
+ble_address_new = """                                val addr = rDev.address ?: ""
+                                if (rawBlePackets.size < 24) {
+                                    val raw = record?.bytes?.toHexString().orEmpty()
+                                    val advertisedUuids = record?.serviceUuids?.joinToString(",") { it.uuid.toString() }.orEmpty()
+                                    if (raw.isNotBlank()) {
+                                        rawBlePackets.add("  • RAW [" + addr + "] RSSI=" + result.rssi +
+                                            " name=" + rName.ifBlank { "-" } + " uuids=" +
+                                            advertisedUuids.ifBlank { "-" } + " bytes=" + raw)
+                                    }
+                                }
+                                val mfg = record?.manufacturerSpecificData"""
+if "rawBlePackets.add(" not in text:
+    text = replace_once(text, ble_address, ble_address_new, "BLE raw packet capture")
+
+ble_output = """                            } else {
+                                bleHits.forEach { sb.appendLine(it) }
+                            }
+                        } else {
+                            sb.appendLine("  启动 BLE 扫描失败。")"""
+ble_output_new = """                            } else {
+                                bleHits.forEach { sb.appendLine(it) }
+                            }
+                            if (rawBlePackets.isNotEmpty()) {
+                                sb.appendLine("  [原始 BLE 广播样本 " + rawBlePackets.size + " 条；用于识别随机地址/未命名广播]")
+                                rawBlePackets.forEach { sb.appendLine(it) }
+                            } else {
+                                sb.appendLine("  [扫描窗口内未取得可解析的原始 BLE 广播包]")
+                            }
+                        } else {
+                            sb.appendLine("  启动 BLE 扫描失败。")"""
+if "原始 BLE 广播样本" not in text:
+    text = replace_once(text, ble_output, ble_output_new, "BLE raw packet output")
+
 write(p, text)
 
 # --- Screenshot-inspired matte charcoal / gold home page. ---
