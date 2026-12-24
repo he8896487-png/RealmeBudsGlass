@@ -30,6 +30,12 @@ jobs:
           test -d work/app
       - name: Install SDK
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Print compile source context
+        run: |
+          echo '===== AutomationCard.kt ====='
+          nl -ba work/app/src/main/java/com/realme/budsglass/ui/components/AutomationCard.kt | sed -n '1,190p'
+          echo '===== GyroscopeSensor.kt ====='
+          nl -ba work/app/src/main/java/com/realme/budsglass/ui/glass/GyroscopeSensor.kt | sed -n '1,100p'
       - name: Build APK
         working-directory: work
         run: gradle assembleDebug --stacktrace
