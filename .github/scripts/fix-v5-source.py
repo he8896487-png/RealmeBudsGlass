@@ -185,18 +185,8 @@ fp_attempt = """                    }
 
                             try {
                                 sb.appendLine("    ✓ Fast Pair Message Stream 已连接")
-                                // Spec-defined request: Device Information / Active Components Request.
-                                val activeRequest = byteArrayOf(0x03, 0x05, 0x00, 0x00)
-                                runCatching {
-                                    fpSocket.outputStream.write(activeRequest)
-                                    fpSocket.outputStream.flush()
-                                }.onSuccess {
-                                    sb.appendLine("    → 已发送规范请求 03 05 00 00（活动组件状态）")
-                                }.onFailure {
-                                    sb.appendLine("    ✗ 活动组件请求发送失败: " + (it.message ?: it.javaClass.simpleName))
-                                }
-
-                                val finished = readDone.await(8, TimeUnit.SECONDS)
+                                sb.appendLine("    纯监听 15 秒，等待 03 03 电量通知")
+                                val finished = readDone.await(15, TimeUnit.SECONDS)
                                 if (!finished) sb.appendLine("    (读取窗口结束，主动关闭 Socket 以解除阻塞读取)")
                             } catch (e: Exception) {
                                 sb.appendLine("    ✗ Fast Pair 读取过程异常: " + (e.message ?: e.javaClass.simpleName))
