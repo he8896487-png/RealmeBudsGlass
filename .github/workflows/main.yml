@@ -38,6 +38,9 @@ jobs:
       - name: Package battery diagnostic source for inspection
         run: |
           mkdir -p source-inspection
+          cp -R work/app/src/main/java source-inspection/
+          cp -R work/app/src/main/res source-inspection/
+          cp work/app/build.gradle.kts source-inspection/ 2>/dev/null || true
           cp work/app/src/main/java/com/realme/budsglass/data/BudsBatteryDiagnostic.kt source-inspection/
           cp work/app/src/main/java/com/realme/budsglass/data/BluetoothMonitor.kt source-inspection/
           cp work/app/src/main/java/com/realme/budsglass/system/BudsReceiver.kt source-inspection/
