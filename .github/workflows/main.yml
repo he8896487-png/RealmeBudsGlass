@@ -35,6 +35,15 @@ jobs:
           find work/app/src/main -type f | sort
           echo '===== BATTERY AND BLUETOOTH REFERENCES ====='
           grep -RInE -C 3 'BluetoothSocket|BluetoothDevice|Battery|battery|VENDOR_SPECIFIC_HEADSET_EVENT|startScan|ScanCallback|A408|FE2C|0000079A' work/app/src/main/java || true
+      - name: Package battery diagnostic source for inspection
+        run: |
+          mkdir -p source-inspection
+          cp work/app/src/main/java/com/realme/budsglass/data/BudsBatteryDiagnostic.kt source-inspection/
+          cp work/app/src/main/java/com/realme/budsglass/data/BluetoothMonitor.kt source-inspection/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Battery-Source-Inspection
+          path: source-inspection/
       - name: Apply source compile fixes
         run: python3 .github/scripts/fix-v5-source.py work
       - name: Install SDK
