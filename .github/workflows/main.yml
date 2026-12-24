@@ -29,6 +29,12 @@ jobs:
           unzip -o RealmeBudsGlass_V5.0_UI_Source.zip -d work
           test -f work/settings.gradle.kts
           test -d work/app
+      - name: Inspect battery transport implementation
+        run: |
+          echo '===== SOURCE FILES ====='
+          find work/app/src/main -type f | sort
+          echo '===== BATTERY AND BLUETOOTH REFERENCES ====='
+          grep -RInE -C 3 'BluetoothSocket|BluetoothDevice|Battery|battery|VENDOR_SPECIFIC_HEADSET_EVENT|startScan|ScanCallback|A408|FE2C|0000079A' work/app/src/main/java || true
       - name: Apply source compile fixes
         run: python3 .github/scripts/fix-v5-source.py work
       - name: Install SDK
