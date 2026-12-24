@@ -27,6 +27,9 @@ jobs:
           python3 .github/scripts/fix-v5-source.py work
           python3 .github/scripts/v7-native-ui.py work
           sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Inspect diagnostic source
+        run: |
+          cat work/app/src/main/java/com/realme/budsglass/data/BudsBatteryDiagnostic.kt
       - name: Compile
         working-directory: work
         run: gradle assembleDebug --stacktrace
