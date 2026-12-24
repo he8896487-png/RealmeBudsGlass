@@ -40,6 +40,8 @@ jobs:
           mkdir -p source-inspection
           cp work/app/src/main/java/com/realme/budsglass/data/BudsBatteryDiagnostic.kt source-inspection/
           cp work/app/src/main/java/com/realme/budsglass/data/BluetoothMonitor.kt source-inspection/
+          cp work/app/src/main/java/com/realme/budsglass/system/BudsReceiver.kt source-inspection/
+          cp work/app/src/main/AndroidManifest.xml source-inspection/
       - uses: actions/upload-artifact@v4
         with:
           name: Battery-Source-Inspection
